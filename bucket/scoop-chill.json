@@ -1,11 +1,11 @@
 {
-    "version": "0.0.8",
+    "version": "0.0.9",
     "description": "Update apps only once their manifest has aged",
     "homepage": "https://github.com/kroteau/scoop-chill",
     "license": "MIT",
-    "url": "https://github.com/kroteau/scoop-chill/archive/refs/tags/v0.0.8.zip",
-    "hash": "33d561750f5815295361a2ee6d628acd63c1c15ee5a485053d784ad25587ed1c",
-    "extract_dir": "scoop-chill-0.0.8",
+    "url": "https://github.com/kroteau/scoop-chill/archive/refs/tags/v0.0.9.zip",
+    "hash": "64d43adb5b9b4196c6b7dbc5fbe81346fcff66d3d6e8544c4032d02ff8deaa44",
+    "extract_dir": "scoop-chill-0.0.9",
     "suggest": {
         "Git (required to read bucket history)": [
             "git",
