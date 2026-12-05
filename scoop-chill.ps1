@@ -19,9 +19,13 @@
 #     scoop chill proxy rm firefox
 #     scoop chill reset                discard local changes in every bucket
 #     scoop chill reset extras         and in just one
+#     scoop chill index [extras]       speed up reading bucket history, no refresh
+#     scoop chill index -f             rebuild that index whole
+#     scoop chill index -d             show which buckets it would index
 #
 # Options:
-#   -f, --force, -Force    Update named apps to latest regardless of age or hold
+#   -f, --force, -Force    Update named apps to latest regardless of age or hold;
+#                          with 'index', rebuild the index instead of appending
 #   -d, --dry-run          Report every write this would make, make none of them
 #   -n, --no-refresh       Skip the bucket refresh regardless of its age
 #   -a, --min-age <days>   Days a version must be available before installing
@@ -29,6 +33,7 @@
 #   -k, --no-cache         Don't use the download cache
 #   -s, --skip-hash-check  Skip hash validation (use with caution!)
 #   -q, --quiet            Hide extraneous messages
+#   -b, --brief            Show only Name, Published, Target, Age and Action
 #
 # Settings:
 #   chill_min_age_days            Default age gate in days (default 7)
@@ -72,17 +77,18 @@ $updateAst.FindAll({ param($node) $node -is [System.Management.Automation.Langua
     Where-Object Name -EQ 'update' |
     ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
 
-$subCommands = @('status', 'versions', 'proxy', 'reset')
+$subCommands = @('status', 'versions', 'proxy', 'reset', 'index')
 $subCommand = if ($args.Count -gt 0 -and $args[0] -in $subCommands) { $args[0] } else { $null }
 $rest = if ($subCommand) { @($args | Select-Object -Skip 1) } else { @($args) }
 $rest = @($rest | ForEach-Object { if ($_ -ieq '-force') { '--force' } else { $_ } })
 
-$opt, $apps, $err = getopt $rest 'fdna:c:ksq' 'force', 'dry-run', 'no-refresh', 'min-age=', 'count=', 'no-cache', 'skip-hash-check', 'quiet'
+$opt, $apps, $err = getopt $rest 'fdna:c:ksqb' 'force', 'dry-run', 'no-refresh', 'min-age=', 'count=', 'no-cache', 'skip-hash-check', 'quiet', 'brief'
 if ($err) { "scoop chill: $err"; exit 1 }
 $force     = $opt.f -or $opt.force
 $dryRun    = $opt.d -or $opt.'dry-run'
 $noRefresh = $opt.n -or $opt.'no-refresh'
 $quiet     = $opt.q -or $opt.quiet
+$brief     = $opt.b -or $opt.brief
 $minAge    = if ($opt.a) { $opt.a } elseif ($opt.'min-age') { $opt.'min-age' } else { get_config CHILL_MIN_AGE_DAYS 7 }
 $count     = if ($opt.c) { $opt.c } elseif ($opt.count) { $opt.count } else { 5 }
 $apps      = @($apps)
@@ -290,7 +296,11 @@ function Show-ChillReport([object[]]$rows) {
         "$($_.TargetVersion)$distance"
     }
     $actionCell = { if ($_.Proxy -eq '*') { "$($_.Action)^" } else { $_.Action } }
-    $rows | Format-Table -AutoSize -Property Name, Installed, Latest, Published, @{ Label = 'Target'; Expression = $targetCell }, Indexed, Age, @{ Label = 'Action'; Expression = $actionCell }
+    $targetColumn = @{ Label = 'Target'; Expression = $targetCell }
+    $actionColumn = @{ Label = 'Action'; Expression = $actionCell }
+    $columns = if ($brief) { 'Name', 'Published', $targetColumn, 'Age', $actionColumn }
+               else        { 'Name', 'Installed', 'Latest', 'Published', $targetColumn, 'Indexed', 'Age', $actionColumn }
+    $rows | Format-Table -AutoSize -Property $columns
     $ready  = @($rows | Where-Object { $_.Action -in 'Ready', 'Forced' })
     $proxied = @($ready | Where-Object Proxy -EQ '*').Count
     $held    = @($rows | Where-Object Action -EQ 'Held').Count
@@ -485,6 +495,16 @@ switch ($subCommand) {
         # Manifests may have moved back; drop the index built from the old tree.
         Reset-ChillCache
     }
+    'index' {
+        $known = @(Get-LocalBucket)
+        foreach ($name in $apps) {
+            if ($name -notin $known) { error "'$name' isn't an installed bucket."; exit 1 }
+        }
+        $names = if ($apps) { $apps } else { $known }
+        $strategy, $verb = if ($force) { 'Replace', 'rebuild' } else { 'Append', 'update' }
+        if (!(Confirm-ChillWrite "$verb the history index of $($names -join ', ')")) { break }
+        foreach ($bucket in @(Update-ChillCommitGraph $names $strategy)) { success "'$bucket' indexed." }
+    }
     default {
         if ($force -and !$apps) { error '--force needs an app name.'; exit 1 }
         if (!$apps) {
@@ -515,6 +535,7 @@ switch ($subCommand) {
                 warn "'$($bucket.Bucket)' did not refresh ($($bucket.Reason)), so its manifests may be out of date$hint"
             }
             if (!$unsynced) { Set-ChillSetting 'LastRefresh' ($now.ToString('o')) $stateDir }
+            Update-ChillCommitGraph @() 'Append' | Out-Null
         }
 
         $forcedApps = if ($force) { $apps } else { @() }

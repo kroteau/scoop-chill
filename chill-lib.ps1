@@ -401,6 +401,22 @@ function Get-ChillUnsyncedBucket([datetime]$since) {
     }
 }
 
+# Improve git performance on bucket history by writing a commit-graph with
+# changed-path Bloom filters, which lets a pathspec log skip commits that did
+# not touch the file. $strategy 'Append' adds only the commits since the last
+# index; 'Replace' rebuilds it whole. Returns the names of the buckets indexed.
+function Update-ChillCommitGraph([string[]]$named, [string]$strategy) {
+    $split = if ($strategy -eq 'Replace') { '--split=replace' } else { '--split' }
+    $names = if ($named) { $named } else { @(Get-LocalBucket) }
+    foreach ($bucket in $names) {
+        $root = Find-BucketDirectory $bucket -Root
+        if (-not (Test-Path "$root\.git")) { continue }
+        git -C $root commit-graph write --reachable --changed-paths $split 2>$null
+        if ($LASTEXITCODE -ne 0) { warn "'$bucket' history could not be indexed, so reading it stays slow."; continue }
+        $bucket
+    }
+}
+
 # Discard those changes: reset tracked files to HEAD, delete untracked ones.
 # Ignored files are left alone - 'clean -fd' without -x, as in the script this
 # came from.

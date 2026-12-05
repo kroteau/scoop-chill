@@ -265,6 +265,52 @@ try {
 
 'ok: buckets a refresh could not fetch or merge are reported'
 
+# Pathspec logs stay fast only with changed-path Bloom filters, which git keeps
+# in the commit-graph's BDAT chunk. A bucket that is not a repository is
+# skipped, a named bucket is the only one indexed, and a rebuild folds every
+# layer into one.
+& {
+    $graphRoot = Join-Path ([System.IO.Path]::GetTempPath()) "chill-graph-$([guid]::NewGuid())"
+    function Get-LocalBucket { @('indexed', 'other', 'plain') }
+    function Find-BucketDirectory([string]$name, [switch]$Root) { Join-Path $graphRoot $name }
+    function warn([string]$message) { throw "regression: indexing warned '$message'" }
+    function Get-Graph([string]$bucket) { @(Get-ChildItem (Join-Path $graphRoot "$bucket\.git\objects\info\commit-graphs") -Filter '*.graph' -ErrorAction SilentlyContinue) }
+    function Add-Commit([string]$repo, [string]$version) {
+        Write-ChillUtf8 "{`"version`":`"$version`"}" "$repo\app.json"
+        git -C $repo add app.json
+        git -C $repo -c user.email=t@t -c user.name=t commit -q -m $version
+    }
+    try {
+        New-Item (Join-Path $graphRoot 'plain') -ItemType Directory -Force | Out-Null
+        foreach ($bucket in 'indexed', 'other') {
+            $repo = Join-Path $graphRoot $bucket
+            New-Item $repo -ItemType Directory -Force | Out-Null
+            git -C $repo init -q
+            Add-Commit $repo '1.0'
+        }
+
+        $indexed = @(Update-ChillCommitGraph @('indexed') 'Append')
+        if (($indexed -join ',') -ne 'indexed' -or (Get-Graph 'other').Count) { throw "regression: naming a bucket indexed '$($indexed -join ',')'" }
+        $hasBloom = Get-Graph 'indexed' | Where-Object { [System.Text.Encoding]::ASCII.GetString([System.IO.File]::ReadAllBytes($_.FullName)).Contains('BDAT') }
+        if (!$hasBloom) { throw 'regression: bucket history indexed without changed-path filters' }
+
+        # A second layer, kept apart from the first, for the rebuild to fold in.
+        $repo = Join-Path $graphRoot 'indexed'
+        Add-Commit $repo '2.0'
+        git -C $repo commit-graph write --reachable --changed-paths --split=no-merge
+        if ((Get-Graph 'indexed').Count -ne 2) { throw 'fixture: expected two commit-graph layers' }
+        Update-ChillCommitGraph @('indexed') 'Replace' | Out-Null
+        if ((Get-Graph 'indexed').Count -ne 1) { throw "regression: rebuilding left $((Get-Graph 'indexed').Count) layers, expected 1" }
+
+        if ((@(Update-ChillCommitGraph @() 'Append') -join ',') -ne 'indexed,other') { throw 'regression: every git bucket not indexed' }
+    } finally {
+        Get-ChildItem $graphRoot -Recurse -Force | ForEach-Object { $_.Attributes = 'Normal' }
+        Remove-Item $graphRoot -Recurse -Force
+    }
+}
+
+'ok: bucket history is indexed with changed-path filters'
+
 # A pathspec log of a file with fewer commits than requested walks the whole
 # bucket, so a lookup near HEAD must ask for little and grow only on demand.
 & {
@@ -762,6 +808,11 @@ try {
         Assert-Row $step 'Step' '3.0' '2026-10-01' 50 'Ready' ' 3.0 (-1) '
         $header = (Get-TableRow @($step)).Header
         if ($header -notmatch '^Name\s+Installed\s+Latest\s+Published\s+Target\s+Indexed\s+Age\s+Action\s*$') { throw "regression: table header is '$header'" }
+        $brief = $true
+        $table = Get-TableRow @($step)
+        $brief = $false
+        if ($table.Header -notmatch '^Name\s+Published\s+Target\s+Age\s+Action\s*$') { throw "regression: brief table header is '$($table.Header)'" }
+        if ($table.Line -notmatch '^tbl\s+2026-11-18\s+3\.0 \(-1\)\s+50\s+Ready\s*$') { throw "regression: brief row shows '$($table.Line)'" }
 
         Update-ChillState 'tbl' $stateDir @{ Proxy = $true } | Out-Null
         $proxied = @(Get-ChillReport @('tbl') 7 @())[0]

@@ -41,6 +41,7 @@ scoop install git-with-openssh
 scoop chill                       # show the decision for each app; records new versions
 scoop chill *                     # update all eligible apps
 scoop chill status                # show the decision for each app; records new versions
+scoop chill status -b             # the same, with only Name, Published, Target, Age and Action
 scoop chill firefox -f            # update one app regardless of its age or hold
 scoop chill claude-code@2.1.280    # update to an exact version from bucket history
 scoop chill claude-code@2.1.280 -f # bypass the target version's age gate and holds
@@ -56,6 +57,11 @@ scoop chill proxy rm firefox
 
 scoop chill reset                 # discard uncommitted changes in every bucket
 scoop chill reset extras          # do so only in the extras bucket
+
+scoop chill index                 # speed up reading bucket history, without a refresh
+scoop chill index extras          # do so only in the extras bucket
+scoop chill index -f              # rebuild the index instead of appending to it
+scoop chill index -d              # show which buckets it would index
 ```
 
 `reset` runs `git reset --hard HEAD` and `git clean -fd` in affected bucket
@@ -165,6 +171,16 @@ Deleting an app's state file makes every version it may install wait the age
 gate again. The proxy address uses Scoop's `[user:pass@]host:port` form. The
 address, password included, is stored in plain text in `_scoop_chill.json`,
 so prefer a proxy account without other uses.
+
+After each refresh, chill also writes a commit-graph with changed-path filters
+in every bucket's `.git`. Without it, finding the last few commits of a
+manifest that rarely changes means reading years of bucket history, and
+reports take several times longer. Plain `scoop chill` and
+`status` do not refresh, so if you refresh with `scoop update` instead, run
+`scoop chill index` afterwards; it needs Git 2.27 or later. Commits pulled
+since the last index are read without it, so reports get slower only
+gradually. `scoop chill index -f` rebuilds the index from scratch, should it
+ever be damaged.
 
 ## Development
 
